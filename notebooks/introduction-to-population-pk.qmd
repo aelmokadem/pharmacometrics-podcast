@@ -205,7 +205,7 @@ Here the model inputs are specified and the data are simulated. In an actual ana
 
 ## Related podcast episodes
 
-- **Why Are Patients Different? An Introduction to Population PK (Ep. 4)** · Upcoming
+- **Why Are Patients Different? An Introduction to Population PK (Ep. 4)** · [Spotify](https://open.spotify.com/episode/35o4AS3Y39r0OSwE0emTDV?si=6Yrg8K8fSaynOuMDK0xxRA) · [YouTube](https://youtu.be/-IEmOF3CW9k)
 
 ## Further reading
 
