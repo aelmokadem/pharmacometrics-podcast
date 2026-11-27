@@ -4,7 +4,7 @@ description: "Simulate how clearance, kidney function, and residual error shape 
 categories: [Population PK]
 programming-language: R
 engine: knitr
-draft: true
+draft: false
 ---
 
 ## Same dose, different people
