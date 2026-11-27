@@ -1,0 +1,451 @@
+---
+title: "Compartmental Modeling"
+description: "Explore one-, two-, and three-compartment models, absorption, bioavailability, and sampling times using base R."
+categories: [Pharmacokinetics, Compartmental Modeling]
+programming-language: R
+engine: knitr
+draft: true
+---
+
+## Same drug, different models
+
+Why might a drug's plasma concentration decline rapidly at first and then much more slowly? What changes when we add a compartment to a pharmacokinetic model?
+
+Our friend Compound X is back. As in the [dose–exposure–response notebook](dose-exposure-response.qmd), we start with a hypothetical 100 mg intravenous (IV) bolus and a volume of distribution of 20 L. Here we use a clearance of 2 L/h and explore how additional distribution and absorption processes change the concentration–time profile.
+
+The simulations use **base R**. Run the code blocks in order. Rendering the notebook requires Quarto, `knitr`, and `rmarkdown`. The compartment diagrams use Quarto's built-in Mermaid support. See the [repository setup instructions](https://github.com/aelmokadem/pharmacometrics-podcast#run-a-notebook-yourself).
+
+## 1. One compartment
+
+A compartment is a mathematical representation of a pool of drug, not necessarily an anatomical organ. In this model, drug is assumed to distribute instantaneously throughout a single apparent volume and is eliminated by a first-order process.
+
+```{mermaid}
+%%| label: fig-one-compartment
+%%| fig-cap: "One-compartment IV bolus model."
+%%| echo: false
+flowchart LR
+    D[IV dose] --> C["Central<br/>V"]
+    C -->|CL| E[Elimination]
+```
+
+Let $A$ be the amount of drug (mg), $C=A/V$ the concentration (mg/L), $V$ the volume (L), and $CL$ the clearance (L/h). After an IV bolus of dose $D$,
+
+$$
+\frac{dA}{dt}=-CL\frac{A}{V},\qquad A(0)=D.
+$$
+
+The analytical solution is
+
+$$
+C(t)=\frac{D}{V}e^{-kt},\qquad k=\frac{CL}{V}.
+$$
+
+```{r}
+dose <- 100  # mg
+volume <- 20 # L
+clearance <- 2 # L/h
+time <- seq(0, 48, by = 0.05) # h
+blue <- "#176b82"
+orange <- "#b45309"
+k <- clearance / volume
+c_one <- dose / volume * exp(-k * time)
+half_life <- log(2) / k
+```
+
+```{r}
+#| label: fig-one-profile
+#| fig-cap: "A single exponential decline after an IV bolus."
+#| fig-alt: "A blue concentration curve starts at 5 mg/L and declines toward zero."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time, c_one, type = "l", lwd = 2, col = blue,
+     ylim = c(0, max(c_one)), xlab = "Time after dose (h)",
+     ylab = "Concentration (mg/L)")
+```
+
+The initial concentration is `r dose / volume` mg/L, the elimination rate constant is `r k` per hour, and the half-life is `r round(half_life, 2)` hours. The total AUC from zero to infinity is $D/CL$, or `r dose / clearance` mg·h/L.
+
+## 2. Adding a peripheral compartment
+
+Suppose richer sampling reveals a rapid initial decline followed by a slower decline. We can introduce a peripheral compartment to describe distribution over time.
+
+```{mermaid}
+%%| label: fig-two-compartment
+%%| fig-cap: "Two-compartment model with elimination from the central compartment."
+%%| echo: false
+flowchart LR
+    D[IV dose] --> C["Central<br/>Vc"]
+    C -->|Q| P["Peripheral<br/>Vp"]
+    P -->|Q| C
+    C -->|CL| E[Elimination]
+```
+
+Let $A_c$ and $A_p$ be central and peripheral amounts, with $C_c=A_c/V_c$ and $C_p=A_p/V_p$. Intercompartmental clearance $Q$ (L/h) describes exchange, while systemic clearance removes drug from the system.
+
+$$
+\begin{aligned}
+\frac{dA_c}{dt}&=-CL C_c-Q(C_c-C_p),\\
+\frac{dA_p}{dt}&=Q(C_c-C_p).
+\end{aligned}
+$$
+
+After an IV bolus, $A_c(0)=D$ and $A_p(0)=0$. Adding the equations gives $d(A_c+A_p)/dt=-CL C_c$: distribution does not remove drug from the system.
+
+We choose illustrative volumes of 5 and 15 L, keeping their sum equal to the original 20 L. This sum is the steady-state volume of distribution, $V_{ss}$, for this model. We keep systemic clearance unchanged.
+
+```{r}
+vc <- 5  # L
+vp <- 15 # L
+q <- 3   # L/h
+
+# Microconstants (1/h)
+k10 <- clearance / vc
+k12 <- q / vc
+k21 <- q / vp
+
+# Macro-rate constants (1/h)
+s <- k10 + k12 + k21
+alpha <- (s + sqrt(s^2 - 4 * k10 * k21)) / 2
+beta <- k10 * k21 / alpha
+
+# Coefficients of the biexponential central concentration (mg/L)
+a <- dose / vc * (alpha - k21) / (alpha - beta)
+b <- dose / vc * (k21 - beta) / (alpha - beta)
+
+central_two <- function(t) {
+  a * exp(-alpha * t) + b * exp(-beta * t)
+}
+c_two <- central_two(time)
+amount_p <- dose * k12 / (alpha - beta) *
+  (exp(-beta * time) - exp(-alpha * time))
+c_peripheral <- amount_p / vp
+```
+
+```{r}
+#| label: fig-one-two
+#| fig-cap: "The two-compartment model starts at a higher concentration and shows a curved profile on the semi-logarithmic scale. Both models have the same total plasma AUC."
+#| fig-alt: "Two panels compare one- and two-compartment profiles on linear and logarithmic concentration scales. The two-compartment curve initially declines more steeply and later more slowly."
+#| fig-width: 8
+#| fig-height: 4
+old_par <- par(bg = "white", mfrow = c(1, 2), mar = c(4.5, 4.5, 2, 1))
+for (scale in c("", "y")) {
+  plot(time, c_two, type = "l", lwd = 2, col = orange, log = scale,
+       ylim = if (scale == "y") range(c_one, c_two) else c(0, max(c_two)),
+       xlab = "Time after dose (h)", ylab = "Concentration (mg/L)",
+       main = if (scale == "y") "Semi-log scale" else "Linear scale")
+  lines(time, c_one, col = blue, lwd = 2, lty = 2)
+  legend("topright", c("Two compartments", "One compartment"),
+         col = c(orange, blue), lty = c(1, 2), lwd = 2, bty = "n", cex = 0.8)
+}
+par(old_par)
+```
+
+The two-compartment model initially places the entire dose into 5 L rather than 20 L. Its initial concentration is `r dose / vc` mg/L. The models predict different peaks and different rates of decline, even though their systemic clearances are identical.
+
+```{r}
+#| label: fig-distribution
+#| fig-cap: "Drug moves into the peripheral compartment and subsequently redistributes toward the central compartment."
+#| fig-alt: "Central amount starts at 100 mg and falls. Peripheral amount starts at zero, rises to a peak, and then declines. Total amount decreases throughout."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+amount_c <- vc * c_two
+plot(time, amount_c + amount_p, type = "l", lwd = 2, col = "grey35",
+     ylim = c(0, dose), xlab = "Time after dose (h)", ylab = "Amount (mg)")
+lines(time, amount_c, col = blue, lwd = 2)
+lines(time, amount_p, col = orange, lwd = 2)
+legend("topright", c("Total", "Central", "Peripheral"),
+       col = c("grey35", blue, orange), lty = 1, lwd = 2, bty = "n")
+```
+
+## 3. Microconstants, macroconstants, and half-life
+
+The **microconstants** describe individual processes:
+
+$$
+k_{10}=\frac{CL}{V_c},\qquad k_{12}=\frac{Q}{V_c},\qquad k_{21}=\frac{Q}{V_p}.
+$$
+
+The central concentration is a sum of two exponentials:
+
+$$
+C_c(t)=a e^{-\alpha t}+b e^{-\beta t}.
+$$
+
+The **macro-rate constants** $\alpha$ and $\beta$ describe the dynamics of the coupled system. The coefficients $a$ and $b$ are also commonly called macroconstants. For this model,
+
+$$
+\alpha,\beta=\frac{S\pm\sqrt{S^2-4k_{10}k_{21}}}{2},\qquad S=k_{10}+k_{12}+k_{21}.
+$$
+
+```{r}
+data.frame(
+  rate = c("k10", "k12", "k21", "alpha", "beta"),
+  per_hour = round(c(k10, k12, k21, alpha, beta), 3)
+)
+data.frame(
+  phase = c("One compartment", "Alpha", "Beta"),
+  half_life_h = round(log(2) / c(k, alpha, beta), 2)
+)
+```
+
+Neither macro-rate constant is simply the rate of an individual transfer or elimination process. Both distribution and elimination occur during both phases. The terminal half-life is not a complete description of the initial decline or accumulation during repeated dosing.
+
+The total AUC can be calculated analytically for both models:
+
+```{r}
+auc_one <- dose / clearance
+auc_two <- a / alpha + b / beta
+c(one_compartment = auc_one, two_compartment = auc_two)
+```
+
+Both give 50 mg·h/L with the original inputs. The timing of exposure changes, not its total amount.
+
+## 4. Adding a third compartment
+
+A third disposition compartment can represent another distribution time scale. Here we split the original peripheral volume into two pools and assign a separate intercompartmental clearance to each.
+
+```{mermaid}
+%%| label: fig-three-compartment
+%%| fig-cap: "Three-compartment model with two peripheral pools."
+%%| echo: false
+flowchart LR
+    D[IV dose] --> C["Central<br/>Vc"]
+    C -->|Q2| P2["Peripheral 1<br/>V2"]
+    P2 -->|Q2| C
+    C -->|Q3| P3["Peripheral 2<br/>V3"]
+    P3 -->|Q3| C
+    C -->|CL| E[Elimination]
+```
+
+For a linear model we can write the amount equations as $d\mathbf{A}/dt=M\mathbf{A}$. The matrix $M$ contains the transfer and elimination rate constants. Its diagonal entries describe loss from each compartment and its off-diagonal entries describe gains from other compartments.
+
+We use an eigenvalue decomposition to evaluate the matrix exponential solution $\mathbf{A}(t)=e^{Mt}\mathbf{A}(0)$. This avoids needing an external ODE solver for these constant-coefficient examples.
+
+```{r}
+# Evaluate a diagonalizable linear system at a vector of times.
+linear_amounts <- function(M, initial, times) {
+  eig <- eigen(M)
+  weights <- solve(eig$vectors, initial)
+  result <- vapply(times, function(t) {
+    Re(eig$vectors %*% (exp(eig$values * t) * weights))[, 1]
+  }, numeric(length(initial)))
+  t(result)
+}
+
+v2 <- 10 # L
+v3 <- 5  # L
+q2 <- q  # L/h
+q3 <- 0.2 # L/h
+M3 <- rbind(
+  c(-(clearance + q2 + q3) / vc, q2 / v2, q3 / v3),
+  c(q2 / vc, -q2 / v2, 0),
+  c(q3 / vc, 0, -q3 / v3)
+)
+amounts_three <- linear_amounts(M3, c(dose, 0, 0), time)
+c_three <- amounts_three[, 1] / vc
+```
+
+```{r}
+#| label: fig-three-profile
+#| fig-cap: "An additional slow distribution pool changes the terminal portion of the plasma profile."
+#| fig-alt: "Two semi-log concentration curves start together and separate as the slower peripheral pool influences the three-compartment profile."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time, c_two, type = "l", log = "y", lwd = 2, col = blue,
+     ylim = range(c_two, c_three), xlab = "Time after dose (h)",
+     ylab = "Concentration (mg/L)")
+lines(time, c_three, lwd = 2, lty = 2, col = orange)
+legend("topright", c("Two compartments", "Three compartments"),
+       col = c(blue, orange), lty = c(1, 2), lwd = 2, bty = "n")
+```
+
+The third compartment adds two parameters. It may improve predictions if the data support another time scale, but a better fit alone does not establish that the new compartment corresponds to a specific tissue.
+
+## 5. Adding absorption
+
+Extravascular administration means dosing outside the vascular circulation, for example orally or subcutaneously. We add a depot compartment to describe how drug becomes systemically available.
+
+```{mermaid}
+%%| label: fig-oral-compartment
+%%| fig-cap: "Two-compartment disposition model with first-order absorption. F scales the dose entering the modeled absorption depot."
+%%| echo: false
+
+flowchart LR
+    D[Oral dose] -->|F| G[Absorption depot]
+    G -->|ka| C["Central<br/>Vc"]
+    C -->|Q| P["Peripheral<br/>Vp"]
+    P -->|Q| C
+    C -->|CL| E[Elimination]
+```
+
+The depot is not counted when naming the systemic disposition model. Thus this is a two-compartment model with first-order absorption, even though it has three dynamic states.
+
+We first return to one-compartment disposition to isolate absorption. Let $F$ be absolute bioavailability and $k_a$ the absorption rate constant. We place the systemically available fraction of the dose into the modeled depot at time zero. Then
+
+$$
+\frac{dA_g}{dt}=-k_a A_g,\qquad
+\frac{dA_c}{dt}=k_a A_g-kA_c.
+$$
+
+With $A_g(0)=FD$ and $A_c(0)=0$, the solution for $k_a\ne k$ is
+
+$$
+C(t)=\frac{FDk_a}{V(k_a-k)}(e^{-kt}-e^{-k_a t}).
+$$
+
+```{r}
+oral_one <- function(t, dose, F, V, CL, ka) {
+  k <- CL / V
+  if (abs(ka - k) < 1e-10) {
+    return(F * dose / V * k * t * exp(-k * t))
+  }
+  F * dose * ka / (V * (ka - k)) * (exp(-k * t) - exp(-ka * t))
+}
+F <- 0.5
+ka_fast <- 1.5 # 1/h
+ka_slow <- 0.04 # 1/h
+time_oral <- seq(0, 120, by = 0.1)
+c_fast <- oral_one(time_oral, dose, F, volume, clearance, ka_fast)
+c_slow <- oral_one(time_oral, dose, F, volume, clearance, ka_slow)
+```
+
+```{r}
+#| label: fig-absorption
+#| fig-cap: "Slower absorption delays the peak and can prolong the terminal decline without changing systemic clearance."
+#| fig-alt: "The fast absorption curve rises quickly to a higher peak. The slow absorption curve peaks later and declines more gradually."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time_oral, c_fast, type = "l", col = blue, lwd = 2,
+     ylim = c(0, max(c_fast, c_slow)), xlab = "Time after dose (h)",
+     ylab = "Concentration (mg/L)")
+lines(time_oral, c_slow, col = orange, lwd = 2)
+legend("topright", c("Fast absorption", "Slow absorption"),
+       col = c(blue, orange), lty = 1, lwd = 2, bty = "n")
+```
+
+When $k_a<k$, the terminal decline is governed by absorption rather than elimination in this simple model. This is **flip-flop pharmacokinetics**. The terminal half-life for slow absorption is `r round(log(2)/ka_slow, 2)` hours, compared with an IV half-life of `r round(half_life, 2)` hours. Both oral profiles have the same total AUC, $FD/CL$.
+
+We can also combine absorption with the two-compartment disposition model from Section 2.
+
+```{r}
+M_oral <- rbind(
+  c(-ka_fast, 0, 0),
+  c(ka_fast, -(k10 + k12), k21),
+  c(0, k12, -k21)
+)
+c_oral_two <- linear_amounts(M_oral, c(F * dose, 0, 0), time)[, 2] / vc
+```
+
+```{r}
+#| label: fig-oral-disposition
+#| fig-cap: "The same absorption process combined with different systemic disposition structures."
+#| fig-alt: "Two oral concentration curves rise from zero and decline, with different peaks and shapes."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+c_oral_one <- oral_one(time, dose, F, volume, clearance, ka_fast)
+plot(time, c_oral_one, type = "l", col = blue, lwd = 2,
+     ylim = c(0, max(c_oral_one, c_oral_two)),
+     xlab = "Time after dose (h)", ylab = "Concentration (mg/L)")
+lines(time, c_oral_two, col = orange, lwd = 2)
+legend("topright", c("One compartment", "Two compartments"),
+       col = c(blue, orange), lty = 1, lwd = 2, bty = "n")
+```
+
+## 6. Bioavailability and apparent parameters
+
+Absolute bioavailability is the fraction of an extravascular dose that reaches the systemic circulation as unchanged drug. It is assessed relative to IV administration, for which $F=1$. Relative bioavailability instead compares exposure between formulations or other administration conditions, accounting for dose differences.
+
+With oral data alone and unknown absolute bioavailability, the conventional linear model identifies apparent parameters such as $CL/F$ and $V/F$, rather than their individual components.
+
+```{r}
+# Scale F, CL and V together, preserving CL/F, V/F and CL/V.
+scenario_a <- oral_one(time, dose, F = 0.5, V = 20, CL = 2, ka = ka_fast)
+scenario_b <- oral_one(time, dose, F = 1, V = 40, CL = 4, ka = ka_fast)
+
+max(abs(scenario_a - scenario_b))
+data.frame(
+  scenario = c("A", "B"), F = c(0.5, 1),
+  CL = c(2, 4), V = c(20, 40),
+  CL_over_F = c(4, 4), V_over_F = c(40, 40)
+)
+```
+
+```{r}
+#| label: fig-apparent-parameters
+#| fig-cap: "Different absolute parameters produce identical oral concentration profiles."
+#| fig-alt: "A solid blue and dashed orange oral concentration curve overlap exactly."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time, scenario_a, type = "l", lwd = 3, col = blue,
+     xlab = "Time after dose (h)", ylab = "Concentration (mg/L)")
+lines(time, scenario_b, lwd = 2, lty = 2, col = orange)
+legend("topright", c("Scenario A", "Scenario B"),
+       col = c(blue, orange), lty = c(1, 2), lwd = 2, bty = "n")
+```
+
+This is an example of **structural non-identifiability**: even perfect oral concentration measurements cannot resolve this scaling ambiguity. Suitable IV data can help identify absolute disposition parameters and bioavailability, assuming disposition is comparable between routes.
+
+## 7. What if we miss the distribution phase?
+
+We return to the two-compartment IV model. Imagine two studies: one with early and late samples, and another starting at six hours. To isolate the effect of timing, we use exact model predictions rather than adding measurement error.
+
+```{r}
+early_times <- c(0.1, 0.25, 0.5, 1, 2, 6, 12, 24, 48)
+late_times <- c(6, 8, 12, 18, 24, 30, 36, 42, 48)
+
+# Fit a straight line to the log concentrations from late samples.
+# This is an illustrative terminal-phase approximation, not a full PK fit.
+late_fit <- lm(log(central_two(late_times)) ~ late_times)
+late_prediction <- exp(coef(late_fit)[1] + coef(late_fit)[2] * time)
+```
+
+```{r}
+#| label: fig-sampling
+#| fig-cap: "Late samples can appear consistent with a single exponential even when the underlying model has two compartments."
+#| fig-alt: "Two semi-log plots show the same curved concentration profile. Early and late samples reveal curvature in the first plot; late-only samples align closely with a straight dashed line in the second."
+#| fig-width: 8
+#| fig-height: 4
+old_par <- par(bg = "white", mfrow = c(1, 2), mar = c(4.5, 4.5, 2, 1))
+for (i in 1:2) {
+  plot(time, c_two, type = "l", log = "y", col = "grey65", lwd = 2,
+       xlab = "Time after dose (h)", ylab = "Concentration (mg/L)",
+       main = c("Early and late", "Late only")[i])
+  sample_times <- if (i == 1) early_times else late_times
+  points(sample_times, central_two(sample_times), pch = 19, col = blue)
+  if (i == 2) lines(time, late_prediction, lty = 2, lwd = 2, col = orange)
+}
+par(old_par)
+```
+
+The late samples provide little information about the rapid initial decline. This illustrates **practical identifiability**: even when parameters are theoretically identifiable, real sampling schedules and measurement noise can limit how precisely we estimate them. The dashed line is an approximation to the terminal phase, not evidence that the drug truly follows one-compartment kinetics.
+
+## Try changing one thing
+
+Change one input at a time and rerun the blocks in order.
+
+- Change `q` from 3 to 1 L/h. How do the central and peripheral profiles change? Does total AUC change?
+- Change `vc` to 10 L and `vp` to 10 L. What happens to the initial concentration while steady-state volume stays unchanged?
+- Change `q3` from 0.2 to 1 L/h. How does the third compartment influence the terminal profile?
+- Change `ka_slow` to 0.2 per hour. Is absorption still the slowest process in the one-compartment oral model?
+- Move the first few late sampling times closer to dosing. How does the straight-line approximation change?
+
+## What this model tells us
+
+Compartmental models describe drug disposition across different time scales. Adding compartments can change peak concentrations, terminal half-life, and the timing of exposure without changing total AUC when systemic clearance and bioavailability remain fixed.
+
+Here we specified the parameters and simulated the profiles. In an actual analysis, we would estimate parameters from data, evaluate uncertainty and model predictions, and consider whether the sampling design supports the proposed structure. More compartments do not automatically make a model more useful, and a peripheral compartment does not directly identify drug exposure in a specific organ.
+
+## Related podcast episodes
+
+- **Compartmental Modeling (Ep. 6)** · Upcoming
+
+## Further reading
+
+- Gabrielsson J, Weiner D. *Pharmacokinetic and Pharmacodynamic Data Analysis: Concepts and Applications.* Swedish Pharmaceutical Press.
+- Rowland M, Tozer TN. *Clinical Pharmacokinetics and Pharmacodynamics: Concepts and Applications.* Wolters Kluwer.
