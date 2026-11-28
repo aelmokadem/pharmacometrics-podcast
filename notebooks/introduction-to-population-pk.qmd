@@ -20,7 +20,7 @@ The simulations use **base R**. Run the code blocks in order. Rendering the whol
 After an IV bolus, the concentration for volunteer $i$ at time $t$ follows
 
 $$
-C_i(t) = \frac{D}{V}\exp\left(-\frac{CL_i}{V}t\right).
+C_i(t) = \frac{D}{V}e^{-\frac{CL_i}{V}t}.
 $$
 
 Here $D$ is dose (mg), $V$ is volume of distribution (L), and $CL_i$ is the volunteer's clearance (L/h). Time is measured in hours and concentration in mg/L. Everyone starts at $D/V = 5$ mg/L. Higher clearance makes the concentration decline faster.
@@ -70,7 +70,7 @@ The average concentration curve summarizes the group. At 8 hours, its concentrat
 For a population model, we need a typical value and a way to describe how individuals vary around it. Here typical clearance is 5 L/h. We assign each virtual volunteer a random deviation $\eta_i$ on the log scale.
 
 $$
-CL_i = CL_{\mathrm{typ}}\exp(\eta_i),
+CL_i = CL_{\mathrm{typ}}e^{\eta_i},
 \qquad \eta_i \sim \mathcal{N}(0,\omega^2).
 $$
 
@@ -118,7 +118,7 @@ A **covariate** is a measured characteristic used to explain differences in a mo
 
 $$
 CL_{\mathrm{typ},i} = CL_{\mathrm{ref}}\frac{K_i}{100},
-\qquad CL_i = CL_{\mathrm{typ},i}\exp(\eta_i).
+\qquad CL_i = CL_{\mathrm{typ},i}e^{\eta_i}.
 $$
 
 Here $K_i$ is the volunteer's score and $CL_{\mathrm{ref}}$ is the typical clearance at a score of 100. The score is unitless. At a score of 60, the assumed relationship gives a typical clearance of 3 L/h. Volunteers with the same score can still have different clearances.
@@ -151,7 +151,7 @@ We put this relationship into the simulation. In a study, we would estimate and 
 
 ## 4. A few measurements from one volunteer
 
-So far, the lines have shown model predictions. A measured concentration can differ from the prediction for the same person and time. A **residual error** model describes that scatter. To simulate it here, we multiply the predicted concentration at each sampling time by $\exp(\epsilon)$, where $\epsilon$ is a new random draw for each observation.
+So far, the lines have shown model predictions. A measured concentration can differ from the prediction for the same person and time. A **residual error** model describes that scatter. To simulate it here, we multiply the predicted concentration at each sampling time by $e^{\epsilon}$, where $\epsilon$ is a new random draw for each observation.
 
 ```{r}
 sample_time <- c(1, 4, 8)  # hours after dosing
