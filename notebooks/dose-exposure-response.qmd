@@ -2,6 +2,7 @@
 title: "From Dose to Exposure to Response: PK/PD Modeling"
 description: "Follow hypothetical Compound X from IV and oral doses to plasma concentrations and biomarker inhibition using simple base R calculations."
 categories: [PK/PD Modeling]
+episode: 3
 programming-language: R
 aliases:
   - one-compartment-pk.html

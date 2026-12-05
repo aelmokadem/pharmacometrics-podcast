@@ -4,26 +4,37 @@ description: "Explore technical notebooks by scientific topic, with mathematics,
 toc: false
 listing:
   id: notebooks
-  contents: notebooks/*.qmd
+  contents:
+    - notebooks/dose-exposure-response.qmd
+    - notebooks/introduction-to-population-pk.qmd
+    - notebooks/differential-equations.qmd
+    - notebooks/compartmental-modeling.qmd
+  sort: "episode asc"
   type: table
-  fields: [title, description, categories, programming-language]
+  fields: [episode, title, description, categories, programming-language]
   field-display-names:
+    episode: Podcast episode
     categories: Scientific topic
     programming-language: Language
-  sort: title
+  field-types:
+    episode: number
   categories: true
   filter-ui: true
   sort-ui: false
   max-description-length: 220
 ---
 
-Browse educational notebooks by scientific topic. Some accompany podcast episodes; others explore independent questions. Each resource includes its own background and code dependencies. When relevant, notebooks list related podcast episodes alongside standalone explanations and code.
+Browse the technical companion notebooks in episode order. Not every podcast episode has a notebook; for example, guest interviews may not need a technical companion. Each notebook includes its own background and code dependencies.
 
-## Published notebooks
+## Episode companion notebooks
 
-Use the topic filters or search the table to find a resource. Topics reflect the published notebooks and expand as new content is added.
+Use the topic filters or search the table to find a notebook. Episode numbers are shown explicitly, so gaps simply indicate episodes without a companion notebook.
 
 Notebook source code is available in the [GitHub repository](https://github.com/aelmokadem/pharmacometrics-podcast).
 
 ::: {#notebooks}
 :::
+
+## Independent resources
+
+There are no standalone notebooks yet. This section is for technical resources that are useful independently of a specific podcast episode.

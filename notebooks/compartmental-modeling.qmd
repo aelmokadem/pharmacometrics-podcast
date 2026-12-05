@@ -2,6 +2,7 @@
 title: "Compartmental Modeling"
 description: "Explore one-, two-, and three-compartment models, absorption, bioavailability, and sampling times using base R."
 categories: [Pharmacokinetics, Compartmental Modeling]
+episode: 6
 programming-language: R
 engine: knitr
 draft: true

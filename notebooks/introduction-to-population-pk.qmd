@@ -2,6 +2,7 @@
 title: "Why Are Patients Different? An Introduction to Population PK"
 description: "Simulate how clearance, kidney function, and residual error shape concentration profiles after the same IV dose, using base R."
 categories: [Population PK]
+episode: 4
 programming-language: R
 engine: knitr
 draft: false

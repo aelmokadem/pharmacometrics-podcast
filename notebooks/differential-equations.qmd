@@ -1,0 +1,315 @@
+---
+title: "Why Differential Equations? The Mathematics Behind PK/PD"
+description: "Build intuition for rates of change, PK differential equations, steady state, numerical integration, and biomarker turnover using base R."
+categories: [Pharmacokinetics, Pharmacodynamics, Mathematical Modeling]
+episode: 5
+programming-language: R
+engine: knitr
+draft: false
+---
+
+## From a process to a prediction
+
+How do we translate a biological process into a mathematical prediction? Differential equations describe how quantities change over time and how those changes depend on the state of a system.
+
+This notebook develops that idea with hypothetical examples: first-order drug elimination, constant infusion, a simple numerical solution, and a biomarker response to an inhibitory drug. All values are illustrative, not clinical data or dosing recommendations.
+
+The calculations use **base R**, with no additional packages. Run the code blocks in order. Rendering this `.qmd` file requires Quarto, `knitr`, and `rmarkdown`; see the [repository setup instructions](https://github.com/aelmokadem/pharmacometrics-podcast#run-a-notebook-yourself).
+
+## 1. A rate of change describes a process
+
+Suppose a quantity $A$ changes over time. Its rate of change is written as $dA/dt$. A differential equation specifies what determines that rate.
+
+For example, if drug is eliminated at a rate proportional to the amount present, then
+
+$$
+\frac{dA}{dt}=-kA.
+$$
+
+Here $A$ is the amount of drug (mg), $t$ is time (h), and $k$ is the first-order elimination rate constant (h$^{-1}$). The negative sign indicates that elimination reduces the amount. The right-hand side has units of mg/h, matching the rate on the left.
+
+For an IV bolus, the initial condition is $A(0)=D$, where $D$ is the dose. This differential equation has the analytical solution
+
+$$
+A(t)=D e^{-kt},\qquad C(t)=\frac{A(t)}{V},
+$$
+
+where $V$ is the apparent volume of distribution (L) and $C$ is concentration (mg/L). The equation describes the process; the solution gives the amount or concentration at any time under the stated assumptions.
+
+```{r}
+dose <- 100       # mg
+volume <- 20      # L
+clearance <- 2    # L/h
+k <- clearance / volume
+time <- seq(0, 48, by = 0.1) # hours
+
+amount <- dose * exp(-k * time)
+concentration <- amount / volume
+half_life <- log(2) / k
+```
+
+```{r}
+#| label: fig-first-order-decay
+#| fig-cap: "First-order elimination produces an exponential decline in amount and concentration."
+#| fig-alt: "The amount declines from 100 mg and the concentration from 5 mg/L. Both curves halve every 6.9 hours."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time, concentration, type = "l", lwd = 2, col = "#176b82",
+     xlab = "Time after dose (h)", ylab = "Concentration (mg/L)")
+abline(h = concentration[1] / 2, lty = 2, col = "grey55")
+abline(v = half_life, lty = 2, col = "grey55")
+points(half_life, concentration[1] / 2, pch = 19, col = "#b45309")
+```
+
+The initial concentration is `r dose / volume` mg/L. With $k=`r k`$ h$^{-1}$, the half-life is `r round(half_life, 1)` hours. The exponential form follows from the assumption that the elimination rate is proportional to the amount; it is not evidence by itself that a real drug follows this model.
+
+## 2. Initial conditions select a trajectory
+
+The differential equation specifies the system's rule, while an initial condition specifies its starting state. Keeping the same elimination process but changing the initial amount changes the trajectory:
+
+```{r}
+amount_100 <- 100 * exp(-k * time)
+amount_200 <- 200 * exp(-k * time)
+```
+
+```{r}
+#| label: fig-initial-conditions
+#| fig-cap: "The same elimination rule gives different trajectories from different initial amounts."
+#| fig-alt: "Two exponential amount profiles begin at 100 and 200 mg and decline with the same shape."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time, amount_200, type = "l", lwd = 2, col = "#b45309",
+     ylim = c(0, 200), xlab = "Time (h)", ylab = "Amount (mg)")
+lines(time, amount_100, lwd = 2, col = "#176b82")
+legend("topright", c("Initial amount: 200 mg", "Initial amount: 100 mg"),
+       col = c("#b45309", "#176b82"), lty = 1, lwd = 2, bty = "n")
+```
+
+For this linear model, doubling the initial amount doubles the amount at every later time. In other systems, such as models with feedback or nonlinear elimination, changing the initial state can also alter the system's subsequent behavior.
+
+## 3. Steady state is a balance of rates
+
+During a constant IV infusion, drug enters at rate $R_{\mathrm{in}}$ (mg/h) and is eliminated at rate $kA$. The amount balance is
+
+$$
+\frac{dA}{dt}=R_{\mathrm{in}}-kA.
+$$
+
+At steady state, the amount is no longer changing, so $dA/dt=0$. Input equals elimination, giving
+
+$$
+A_{\mathrm{ss}}=\frac{R_{\mathrm{in}}}{k},\qquad
+C_{\mathrm{ss}}=\frac{R_{\mathrm{in}}}{CL}.
+$$
+
+Steady state does not mean that input and elimination have stopped. They continue at equal rates, so the net change is zero.
+
+```{r}
+infusion_rate <- 10 # mg/h
+time_infusion <- seq(0, 48, by = 0.1)
+amount_ss <- infusion_rate / k
+concentration_ss <- infusion_rate / clearance
+
+# Analytical solution for infusion starting with no drug in the body.
+amount_during_infusion <- amount_ss * (1 - exp(-k * time_infusion))
+concentration_during_infusion <- amount_during_infusion / volume
+```
+
+```{r}
+#| label: fig-infusion-steady-state
+#| fig-cap: "With constant infusion, concentration approaches the steady-state value where drug input and elimination balance."
+#| fig-alt: "Concentration rises from zero and approaches 5 mg/L; a horizontal dashed line marks steady state."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time_infusion, concentration_during_infusion, type = "l",
+     lwd = 2, col = "#176b82", ylim = c(0, concentration_ss * 1.15),
+     xlab = "Time after infusion starts (h)",
+     ylab = "Concentration (mg/L)")
+abline(h = concentration_ss, lty = 2, col = "#b45309")
+legend("bottomright", c("Concentration", "Steady-state concentration"),
+       col = c("#176b82", "#b45309"), lty = c(1, 2), lwd = 2, bty = "n")
+```
+
+For these inputs, the steady-state amount is `r amount_ss` mg and the steady-state concentration is `r concentration_ss` mg/L. The concentration approaches, rather than immediately reaches, its steady-state value.
+
+## 4. Numerical integration approximates the solution
+
+Some differential equations do not have a convenient analytical solution. Numerical integration estimates the trajectory in small time steps. Euler's method uses the current rate as an approximation over the next step:
+
+$$
+A_{n+1}=A_n+\Delta t\,(-kA_n).
+$$
+
+The approximation generally improves as the step size $\Delta t$ gets smaller, although Euler's method is mainly useful here for intuition—not as a recommendation for production modeling.
+
+```{r}
+euler_elimination <- function(initial_amount, rate_constant, times) {
+  result <- numeric(length(times))
+  result[1] <- initial_amount
+
+  for (i in seq_len(length(times) - 1)) {
+    step <- times[i + 1] - times[i]
+    result[i + 1] <- result[i] - step * rate_constant * result[i]
+  }
+
+  result
+}
+
+coarse_time <- seq(0, 24, by = 2)
+fine_time <- seq(0, 24, by = 0.25)
+amount_exact_coarse <- dose * exp(-k * coarse_time)
+amount_euler_coarse <- euler_elimination(dose, k, coarse_time)
+amount_exact_fine <- dose * exp(-k * fine_time)
+amount_euler_fine <- euler_elimination(dose, k, fine_time)
+```
+
+```{r}
+#| label: fig-euler-comparison
+#| fig-cap: "Euler's method follows the analytical solution more closely with a smaller time step."
+#| fig-alt: "The exact exponential curve and fine-step Euler estimates nearly overlap. Coarse-step Euler estimates show a larger discrepancy."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(time[time <= 24], dose * exp(-k * time[time <= 24]),
+     type = "l", lwd = 2, col = "grey25", ylim = c(0, dose),
+     xlab = "Time after dose (h)", ylab = "Amount (mg)")
+lines(coarse_time, amount_euler_coarse, type = "b", pch = 1,
+      col = "#b45309", lwd = 2)
+lines(fine_time, amount_euler_fine, type = "l",
+      col = "#176b82", lty = 2, lwd = 2)
+legend("topright",
+       c("Analytical solution", "Euler, 2 h steps", "Euler, 0.25 h steps"),
+       col = c("grey25", "#b45309", "#176b82"),
+       lty = c(1, 1, 2), pch = c(NA, 1, NA), lwd = 2, bty = "n")
+```
+
+We can compare the maximum absolute error over the interval as the step size changes:
+
+```{r}
+step_sizes <- c(2, 1, 0.5, 0.25)
+euler_errors <- vapply(step_sizes, function(step_size) {
+  sample_times <- seq(0, 24, by = step_size)
+  numerical <- euler_elimination(dose, k, sample_times)
+  exact <- dose * exp(-k * sample_times)
+  max(abs(numerical - exact))
+}, numeric(1))
+
+data.frame(
+  step_size_h = step_sizes,
+  maximum_absolute_error_mg = round(euler_errors, 3)
+)
+```
+
+The step-size comparison illustrates numerical error for this simple model, whose exact answer is known. In more complex models, modern ODE solvers use more sophisticated methods, often adjusting their step sizes and monitoring error. A solver can approximate the equations we provide; it cannot establish that the equations or assumptions are scientifically appropriate.
+
+## 5. Drug effect and biomarker turnover
+
+The same rate-balance idea can describe a pharmacodynamic response. Consider a biomarker that is continuously produced and removed. Without drug, production and removal balance at baseline:
+
+$$
+\frac{dR}{dt}=k_{\mathrm{in}}-k_{\mathrm{out}}R,
+\qquad R_0=\frac{k_{\mathrm{in}}}{k_{\mathrm{out}}}.
+$$
+
+Now suppose a drug inhibits biomarker production according to a concentration-dependent function. The drug concentration declines after an IV dose, while the biomarker responds over time:
+
+$$
+\begin{aligned}
+C(t)&=C_0e^{-k_{\mathrm{el}}t},\\
+I(C)&=I_{\max}\frac{C}{IC_{50}+C},\\
+\frac{dR}{dt}&=k_{\mathrm{in}}\left[1-I(C)\right]-k_{\mathrm{out}}R.
+\end{aligned}
+$$
+
+Here $I(C)$ is the fraction of production inhibited at concentration $C$. Because the biomarker already present must turn over, its level does not jump immediately to a new value when the drug is given.
+
+We use a fourth-order Runge–Kutta routine to numerically integrate this two-state system. It is included to make the example self-contained; practical analyses should use a solver suited to the model and its numerical properties.
+
+```{r}
+rk4 <- function(derivative, initial_state, times) {
+  result <- matrix(NA_real_, nrow = length(times),
+                   ncol = length(initial_state))
+  result[1, ] <- initial_state
+
+  for (i in seq_len(length(times) - 1)) {
+    step <- times[i + 1] - times[i]
+    state <- result[i, ]
+    time_now <- times[i]
+    k1 <- derivative(time_now, state)
+    k2 <- derivative(time_now + step / 2, state + step * k1 / 2)
+    k3 <- derivative(time_now + step / 2, state + step * k2 / 2)
+    k4 <- derivative(time_now + step, state + step * k3)
+    result[i + 1, ] <- state + step * (k1 + 2 * k2 + 2 * k3 + k4) / 6
+  }
+
+  result
+}
+
+initial_concentration <- 5 # mg/L
+elimination_rate <- k      # 1/h
+kin <- 10                  # biomarker units/h
+kout <- 0.1                # 1/h
+baseline <- kin / kout
+imax <- 0.8                # maximum fractional inhibition
+ic50 <- 1                  # mg/L
+pd_time <- seq(0, 72, by = 0.05)
+
+pkpd_derivative <- function(time, state) {
+  concentration <- initial_concentration * exp(-elimination_rate * time)
+  inhibition <- imax * concentration / (ic50 + concentration)
+  c(
+    -elimination_rate * state[1],
+    kin * (1 - inhibition) - kout * state[2]
+  )
+}
+
+pkpd <- rk4(pkpd_derivative, c(initial_concentration, baseline), pd_time)
+drug_concentration <- pkpd[, 1]
+biomarker <- pkpd[, 2]
+```
+
+```{r}
+#| label: fig-indirect-response
+#| fig-cap: "Drug concentration falls after an IV dose while the inhibited biomarker responds more gradually and recovers as drug concentration declines."
+#| fig-alt: "The drug concentration quickly declines from 5 mg/L. The biomarker starts at baseline, declines after drug exposure, reaches a delayed minimum, and then returns toward baseline."
+#| fig-width: 8
+#| fig-height: 4.5
+old_par <- par(bg = "white", mfrow = c(1, 2), mar = c(4.5, 4.5, 2, 1))
+plot(pd_time, drug_concentration, type = "l", lwd = 2, col = "#176b82",
+     xlab = "Time after dose (h)", ylab = "Drug concentration (mg/L)")
+plot(pd_time, biomarker, type = "l", lwd = 2, col = "#b45309",
+     xlab = "Time after dose (h)", ylab = "Biomarker (arbitrary units)")
+abline(h = baseline, lty = 2, col = "grey55")
+par(old_par)
+```
+
+This is a simple indirect-response example: the drug changes a production process, and the biomarker changes according to its own turnover. The time course depends on both drug exposure and biomarker turnover. The assumed inhibition function and parameters are teaching choices, not estimates for a real drug or biomarker.
+
+## Try changing one thing
+
+Change one input at a time and rerun the blocks in order.
+
+- Change `k` while keeping the dose fixed. How do the concentration decline and half-life change?
+- Change the initial amount from 100 to 200 mg in Section 2. Which parts of the trajectory stay the same?
+- Change `infusion_rate`. How does the steady-state concentration change?
+- Compare the Euler errors at smaller and larger step sizes. What happens if the step becomes very large relative to the elimination rate?
+- Change `kout` in Section 5. How does biomarker turnover affect the delay and recovery?
+
+## What this model tells us
+
+A differential equation represents a rate law: what changes, which processes cause the change, and how the current state affects those processes. Initial conditions are needed to determine a particular trajectory. Steady state occurs when the net rate of change is zero, and numerical integration approximates trajectories when an analytical solution is not available.
+
+These are mathematical tools, not guarantees about biology. A useful model needs assumptions that make scientific sense, parameters that are informed by data or other credible knowledge, and evaluation appropriate to the question being asked. Not every pharmacometric problem needs a differential-equation model.
+
+## Related podcast episodes
+
+- **Why Are Patients Different? An Introduction to Population PK (Ep. 4)** · [Notebook](introduction-to-population-pk.qmd)
+- **Compartmental Modeling (Ep. 6)** · [Notebook](compartmental-modeling.qmd) · Upcoming
+
+## Further reading
+
+- Gabrielsson J, Weiner D. *Pharmacokinetic and Pharmacodynamic Data Analysis: Concepts and Applications.* Swedish Pharmaceutical Press.
+- Rowland M, Tozer TN. *Clinical Pharmacokinetics and Pharmacodynamics: Concepts and Applications.* Wolters Kluwer.
