@@ -306,6 +306,7 @@ These are mathematical tools, not guarantees about biology. A useful model needs
 
 ## Related podcast episodes
 
+- **Why Differential Equations? The Mathematics Behind PK/PD (Ep. 5)** · [Spotify](https://open.spotify.com/episode/6Zdjc9UgZRAjN5JCZC3hkw) · [YouTube](https://youtu.be/sFlwFNv6WzQ)
 - **Why Are Patients Different? An Introduction to Population PK (Ep. 4)** · [Notebook](introduction-to-population-pk.qmd)
 - **Compartmental Modeling (Ep. 6)** · [Notebook](compartmental-modeling.qmd) · Upcoming
 
