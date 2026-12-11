@@ -5,7 +5,7 @@ categories: [Pharmacokinetics, Compartmental Modeling]
 episode: 6
 programming-language: R
 engine: knitr
-draft: true
+draft: false
 ---
 
 ## Same drug, different models
