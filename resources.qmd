@@ -9,6 +9,7 @@ listing:
     - notebooks/introduction-to-population-pk.qmd
     - notebooks/differential-equations.qmd
     - notebooks/compartmental-modeling.qmd
+    - notebooks/pbpk-modeling.qmd
   sort: "episode asc"
   type: table
   fields: [episode, title, description, categories, programming-language]

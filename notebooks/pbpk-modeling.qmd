@@ -1,0 +1,339 @@
+---
+title: "PBPK: Bringing Physiology into the Model"
+description: "Build and explore a simplified physiologically based pharmacokinetic model with organ blood flows, tissue partitioning, and hepatic clearance."
+categories: [Pharmacokinetics, PBPK]
+episode: 8
+programming-language: R
+engine: knitr
+draft: true
+---
+
+## From concentration curves to physiology
+
+A conventional pharmacokinetic model can summarize how drug concentrations change without assigning every parameter to a particular organ. A physiologically based pharmacokinetic (PBPK) model makes more of that structure explicit: tissues have volumes and blood flows, drug properties influence tissue distribution, and specific organs can contribute to elimination.
+
+This notebook builds a small, perfusion-limited model with a circulating blood pool and liver, muscle, adipose, and other-tissue compartments. It uses [`mrgsolve`](https://mrgsolve.org/user_guide/) to define and solve the differential equations. The model is deliberately smaller than a whole-body PBPK model so the mass balance stays visible.
+
+The compound and every value below are hypothetical. This model is for learning, not for clinical prediction or dose selection. It simulates an IV bolus; oral absorption, portal circulation, and first-pass intestinal metabolism are outside its scope.
+
+After working through the notebook, you should be able to:
+
+- distinguish drug-specific properties from physiological properties;
+- write a perfusion-limited tissue mass balance;
+- explore how tissue partitioning and blood flow shape concentration profiles; and
+- connect in vitro intrinsic clearance to a simplified hepatic-clearance estimate.
+
+## 1. What makes a model physiologically based?
+
+In a top-down analysis, observed concentration data guide the choice and estimation of a model. In a bottom-up analysis, information about the drug and the biological system is assembled to predict the resulting concentrations. PBPK modeling often combines both: physiological and in vitro information provides a starting point, while clinical observations can challenge and refine the assumptions.
+
+A PBPK compartment represents an organ or tissue, rather than an abstract pool that combines several tissues. The model can still be reduced: here, several organs are grouped into an "other tissues" compartment because our goal is to study the core accounting principles, not to represent every organ.
+
+```{mermaid}
+%%| label: fig-pbpk-compartments
+%%| fig-cap: "A reduced PBPK model with a circulating blood pool and four tissue compartments."
+%%| echo: false
+flowchart LR
+    B["Circulating blood<br/>arterial concentration"] -->|Q_L| L["Liver<br/>Kp_L"]
+    B -->|Q_M| M["Muscle<br/>Kp_M"]
+    B -->|Q_F| F["Adipose<br/>Kp_F"]
+    B -->|Q_R| R["Other tissues<br/>Kp_R"]
+    L -->|venous return| B
+    M -->|venous return| B
+    F -->|venous return| B
+    R -->|venous return| B
+    L -. "hepatic extraction" .-> X["Metabolized drug"]
+```
+
+The model separates two kinds of inputs:
+
+| Input | Examples in this notebook | What a change represents |
+|---|---|---|
+| System-specific | Tissue volumes and organ blood flows | A different physiological system |
+| Drug-specific | Tissue-to-plasma partition coefficients and intrinsic clearance | A different compound |
+| Interaction-derived | Hepatic clearance | The drug's properties acting within the liver's physiological setting |
+
+This separation is useful for asking how the same compound might behave in a different physiological system. It does not mean every parameter is independent: for example, hepatic clearance depends on both drug metabolism and liver blood flow.
+
+## 2. Mass balance for a perfusion-limited model
+
+Let $A_b$ be the amount of drug in the circulating blood pool and $A_i$ the amount in tissue $i$. Concentrations are calculated as
+
+$$
+C_b = \frac{A_b}{V_b}, \qquad
+C_i = \frac{A_i}{V_i}, \qquad
+C_{v,i} = \frac{C_i}{K_{p,i}}.
+$$
+
+Here $V_b$ and $V_i$ are volumes, and $K_{p,i}$ is the tissue-to-plasma partition coefficient. The circulating concentration is treated as a plasma-equivalent concentration; blood-to-plasma partitioning is not represented. This simplified model treats the concentration leaving each tissue as its tissue concentration divided by $K_p$. At distribution equilibrium, that relationship corresponds to a tissue-to-plasma concentration ratio of $K_p$.
+
+For a non-eliminating tissue, the change in its amount is drug delivered by blood minus drug returning to blood:
+
+$$
+\frac{dA_i}{dt} = Q_i(C_b - C_{v,i}),
+$$
+
+where $Q_i$ is tissue blood flow. The blood-pool amount changes by the sum of those deliveries and returns. In the liver, a fraction $E_H$ of the drug entering from blood is extracted in this teaching model:
+
+$$
+\begin{aligned}
+\frac{dA_b}{dt}
+&= -\sum_i Q_i C_b + \sum_i Q_i C_{v,i},\\
+\frac{dA_L}{dt}
+&= Q_L(1-E_H)C_b - Q_L C_{v,L}.
+\end{aligned}
+$$
+
+The total amount in the model therefore changes at rate $-Q_L E_H C_b$. The product $Q_L E_H$ is the hepatic clearance represented here. This model uses a single circulating concentration and an effective liver extraction fraction; it does not resolve hepatic blood, hepatocytes, portal blood, or separate unbound concentrations.
+
+## 3. Define and simulate the reduced PBPK model
+
+The flows sum to 300 L/h in the reference system. The volumes, flows, partition coefficients, and initial hepatic extraction are illustrative values. Concentrations are in mg/L, amounts in mg, volumes in L, and flows and clearances in L/h.
+
+```{r}
+library(mrgsolve)
+
+pbpk_code <- '
+$PARAM
+VB = 5, VL = 1.5, VM = 30, VF = 15, VR = 20,
+QL = 90, QM = 150, QF = 20, QR = 40,
+KPL = 3, KPM = 2, KPF = 10, KPR = 1.5,
+EH = 0.2
+
+$CMT CENT LIVER MUSCLE FAT REST
+
+$ODE
+double Cb = CENT / VB;
+double Cvl = LIVER / VL / KPL;
+double Cvm = MUSCLE / VM / KPM;
+double Cvf = FAT / VF / KPF;
+double Cvr = REST / VR / KPR;
+
+dxdt_CENT = -(QL + QM + QF + QR) * Cb
+            + QL * Cvl + QM * Cvm + QF * Cvf + QR * Cvr;
+dxdt_LIVER = QL * (1 - EH) * Cb - QL * Cvl;
+dxdt_MUSCLE = QM * Cb - QM * Cvm;
+dxdt_FAT = QF * Cb - QF * Cvf;
+dxdt_REST = QR * Cb - QR * Cvr;
+
+$TABLE
+double C_plasma = CENT / VB;
+double C_liver = LIVER / VL;
+double C_muscle = MUSCLE / VM;
+double C_adipose = FAT / VF;
+double C_other = REST / VR;
+
+$CAPTURE C_plasma C_liver C_muscle C_adipose C_other
+'
+
+pbpk_model <- mcode("reduced_pbpk", pbpk_code)
+```
+
+An IV bolus is represented by an event into the circulating compartment. The helper below allows us to change adipose partitioning and muscle perfusion while keeping the other parameters fixed.
+
+```{r}
+dose_mg <- 100
+
+simulate_pbpk <- function(model, kpf = 10, qm = 150, qr = 40) {
+  model <- param(model, KPF = kpf, QM = qm, QR = qr)
+  dose_event <- ev(amt = dose_mg, cmt = "CENT")
+  as.data.frame(mrgsim(model, events = dose_event, end = 48, delta = 0.1))
+}
+
+reference <- simulate_pbpk(pbpk_model)
+```
+
+```{r}
+#| label: fig-pbpk-reference
+#| fig-cap: "The reduced PBPK model predicts different concentration-time profiles in plasma and tissues after a hypothetical IV bolus."
+#| fig-alt: "Plasma concentration peaks immediately after the IV dose and falls. Liver and muscle concentrations rise and fall, while adipose concentration rises more gradually."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(reference$time, reference$C_plasma, type = "l", lwd = 2,
+     col = "#176b82", xlab = "Time after dose (h)",
+     ylab = "Concentration (mg/L)", ylim = c(0, max(reference$C_plasma)))
+lines(reference$time, reference$C_liver, lwd = 2, col = "#b45309")
+lines(reference$time, reference$C_muscle, lwd = 2, col = "#5b7f3b")
+lines(reference$time, reference$C_adipose, lwd = 2, col = "#76528b")
+legend("topright", c("Circulating blood", "Liver", "Muscle", "Adipose"),
+       col = c("#176b82", "#b45309", "#5b7f3b", "#76528b"),
+       lty = 1, lwd = 2, bty = "n")
+```
+
+These are model predictions, not measurements. Tissue concentrations differ because the compartments have different volumes, blood flows, and partition coefficients. The representation assumes rapid exchange between blood and tissue relative to other processes; it is not appropriate for every drug-organ pair.
+
+## 4. Drug properties change tissue distribution
+
+The partition coefficient affects the equilibrium relationship between tissue and plasma concentrations. A larger $K_p$ means a greater amount can reside in a tissue at a given plasma concentration. It does not, by itself, specify how quickly the tissue approaches that relationship.
+
+```{r}
+adipose_low_kp <- simulate_pbpk(pbpk_model, kpf = 2)
+adipose_high_kp <- simulate_pbpk(pbpk_model, kpf = 20)
+```
+
+```{r}
+#| label: fig-pbpk-partition
+#| fig-cap: "Changing the adipose tissue partition coefficient changes adipose concentration and the plasma profile."
+#| fig-alt: "The high-partition scenario has greater adipose concentrations and a different plasma concentration-time profile than the low-partition scenario."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white", mfrow = c(1, 2))
+plot(reference$time, reference$C_plasma, type = "l", lwd = 2,
+     col = "#176b82", xlab = "Time (h)",
+     ylab = "Plasma concentration (mg/L)")
+lines(adipose_low_kp$time, adipose_low_kp$C_plasma,
+      col = "#b45309", lwd = 2, lty = 2)
+lines(adipose_high_kp$time, adipose_high_kp$C_plasma,
+      col = "#76528b", lwd = 2, lty = 3)
+legend("topright", c("Kp = 10", "Kp = 2", "Kp = 20"),
+       col = c("#176b82", "#b45309", "#76528b"),
+       lty = c(1, 2, 3), lwd = 2, bty = "n")
+plot(reference$time, reference$C_adipose, type = "l", lwd = 2,
+     col = "#176b82", xlab = "Time (h)",
+     ylab = "Adipose concentration (mg/L)")
+lines(adipose_low_kp$time, adipose_low_kp$C_adipose,
+      col = "#b45309", lwd = 2, lty = 2)
+lines(adipose_high_kp$time, adipose_high_kp$C_adipose,
+      col = "#76528b", lwd = 2, lty = 3)
+par(mfrow = c(1, 1))
+```
+
+A tissue partition coefficient is a drug-tissue relationship, not a direct measurement of target-site exposure. Total tissue concentration may not equal the unbound concentration available to a pharmacological target. A permeability-limited model, for example, may need separate vascular and tissue spaces and an explicit membrane-transfer process.
+
+## 5. System properties change distribution rates
+
+In a perfusion-limited model, blood flow is a key determinant of how quickly drug is delivered to and removed from a tissue. To isolate that effect, the next comparison lowers muscle blood flow and assigns the difference to the aggregated other-tissue flow, keeping total flow constant.
+
+```{r}
+lower_muscle_flow <- simulate_pbpk(pbpk_model, qm = 60, qr = 130)
+```
+
+```{r}
+#| label: fig-pbpk-perfusion
+#| fig-cap: "With a lower muscle blood flow, muscle concentration approaches its partitioning relationship with plasma more slowly."
+#| fig-alt: "The lower-flow scenario shows a slower rise in muscle concentration than the reference scenario; the other-tissue flow increases to preserve total blood flow."
+#| fig-width: 7
+#| fig-height: 4.5
+par(bg = "white")
+plot(reference$time, reference$C_muscle, type = "l", lwd = 2,
+     col = "#176b82", xlab = "Time after dose (h)",
+     ylab = "Muscle concentration (mg/L)")
+lines(lower_muscle_flow$time, lower_muscle_flow$C_muscle,
+      col = "#b45309", lwd = 2, lty = 2)
+legend("topright", c("Reference flow", "Lower muscle flow"),
+       col = c("#176b82", "#b45309"), lty = c(1, 2),
+       lwd = 2, bty = "n")
+```
+
+This sensitivity analysis changes one physiological input at a time. Real populations differ in many correlated characteristics, so a single flow change is not a substitute for an age-, disease-, or species-specific physiological model.
+
+## 6. From in vitro intrinsic clearance to hepatic clearance
+
+In vitro experiments can inform a drug's intrinsic metabolic capacity. For a simplified microsomal example, the measured intrinsic clearance is scaled using microsomal protein per gram of liver and liver mass. The well-stirred liver model then combines scaled intrinsic clearance, the unbound fraction in blood, and liver blood flow:
+
+$$
+CL_{int,scaled} =
+\frac{CL_{int,app}}{f_{u,inc}}
+\cdot MPPGL \cdot W_{liver},
+\qquad
+CL_H =
+\frac{Q_H f_{u,b} CL_{int,scaled}}
+{Q_H + f_{u,b} CL_{int,scaled}}.
+$$
+
+The units below convert the scaled clearance from microliters per minute to liters per hour. All inputs are hypothetical and illustrate the calculation only.
+
+```{r}
+clint_app <- 30       # microliters/minute/mg microsomal protein
+fu_inc <- 0.5         # unbound fraction in the in vitro incubation
+mppgl <- 40           # mg microsomal protein/g liver
+liver_mass <- 1500    # g
+fu_blood <- 0.2       # unbound fraction in blood
+liver_flow <- 90      # L/h
+
+clint_scaled <- (clint_app / fu_inc) * mppgl * liver_mass *
+  1e-6 * 60
+cl_hepatic <- liver_flow * fu_blood * clint_scaled /
+  (liver_flow + fu_blood * clint_scaled)
+extraction_ratio <- cl_hepatic / liver_flow
+
+data.frame(
+  scaled_intrinsic_clearance_L_per_h = clint_scaled,
+  hepatic_clearance_L_per_h = cl_hepatic,
+  hepatic_extraction_ratio = extraction_ratio
+)
+```
+
+Use the estimated extraction ratio in the model to compare with the initial illustrative value:
+
+```{r}
+ivive_model <- param(pbpk_model, EH = extraction_ratio)
+ivive_simulation <- simulate_pbpk(ivive_model)
+auc_0_to_48 <- function(simulation) {
+  sum(diff(simulation$time) *
+        (head(simulation$C_plasma, -1) +
+           tail(simulation$C_plasma, -1)) / 2)
+}
+
+data.frame(
+  scenario = c("Illustrative extraction", "Scaled in vitro estimate"),
+  hepatic_extraction = c(0.2, extraction_ratio),
+  plasma_auc_0_to_48_mg_h_per_L = c(
+    auc_0_to_48(reference),
+    auc_0_to_48(ivive_simulation)
+  )
+)
+```
+
+This is one possible bridge from an in vitro experiment to an in vivo model. Scaling assumptions, experimental binding, enzyme abundance, transport, and the suitability of the well-stirred liver representation can all affect the result. A calculated clearance is not automatically a validated prediction.
+
+## 7. Uses, evaluation, and limits
+
+The modular structure of PBPK models can support questions that are difficult to answer from plasma data alone. Examples include:
+
+- **Drug interactions:** representing a metabolic pathway and asking how inhibiting or inducing it could alter exposure.
+- **Different populations:** changing system-specific physiology while retaining supported drug-specific properties.
+- **Tissue exposure:** estimating organ concentrations when repeated tissue sampling is impractical.
+- **Translation:** combining in vitro, preclinical, and human information to inform predictions in a new setting.
+
+For a simple IV example with linear pharmacokinetics, if a pathway contributes fraction $f_m$ of total clearance, complete removal of that pathway would leave fraction $1-f_m$ of clearance. Since AUC for a fixed IV dose is inversely related to clearance, this gives a useful limiting calculation:
+
+```{r}
+fraction_clearance_via_pathway <- 0.8
+fraction_remaining_after_complete_inhibition <-
+  1 - fraction_clearance_via_pathway
+limiting_auc_ratio <-
+  1 / fraction_remaining_after_complete_inhibition
+
+data.frame(
+  fraction_clearance_via_pathway,
+  fraction_remaining_after_complete_inhibition,
+  limiting_auc_ratio
+)
+```
+
+This is not a drug-interaction prediction. It assumes complete inhibition of one pathway, no compensatory changes, linear pharmacokinetics, and IV dosing. Oral bioavailability and first-pass metabolism can also change during an interaction.
+
+PBPK models can contain many parameters, and a physiological label does not guarantee that a parameter is known precisely. Predictions should be evaluated against relevant data, and uncertainty should be considered when applying a model outside the conditions in which it was developed. Plasma agreement alone may not validate a predicted concentration inside a particular organ.
+
+## Try changing one thing
+
+- Increase `KPF` and compare the adipose and plasma profiles.
+- Lower `QM` while raising `QR` by the same amount to keep total flow constant.
+- Change `fu_blood` in the well-stirred calculation. How does hepatic extraction respond?
+- Compare the model's predicted plasma AUC across extraction scenarios.
+- Identify which assumptions would need to change before using this structure for oral dosing or brain exposure.
+
+## Key takeaways
+
+- PBPK models organize drug movement around physiological structures and processes.
+- Tissue volumes, blood flows, and drug-tissue partitioning jointly shape tissue concentrations.
+- Drug-specific and system-specific inputs can be varied separately, although their interactions matter.
+- In vitro scaling provides one source of clearance information; it does not remove uncertainty or replace evaluation.
+- The model structure should be no more detailed than the question requires, and its predictions should not be used beyond the evidence supporting it.
+
+## Further reading
+
+- [mrgsolve User Guide](https://mrgsolve.org/user_guide/), for model specification and simulation in R.
+- Rowland M, Tozer TN. *Clinical Pharmacokinetics and Pharmacodynamics: Concepts and Applications*. 4th ed. Lippincott Williams & Wilkins; 2011.

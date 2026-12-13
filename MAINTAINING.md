@@ -35,7 +35,7 @@ Rscript -e 'renv::restore(prompt = FALSE)'
 
 Check `R --version` first. When using rig, select the R 4.6.2 installation shown by `rig list` with `rig default <name>` before restoring or rendering. Quarto uses the R on PATH unless `QUARTO_R` selects another installation.
 
-The project `.Rprofile` activates renv and bootstraps its locked version if needed. The lockfile includes `knitr`, `rmarkdown`, and their dependencies. See the language environment instructions below for Python and Julia.
+The project `.Rprofile` activates renv and bootstraps its locked version if needed. The lockfile includes `knitr`, `rmarkdown`, `mrgsolve`, and their dependencies. See the language environment instructions below for Python and Julia.
 
 The simulation uses base R and standard graphics only. The notebook outputs have been regenerated with R 4.6.2. To check your installation and preview from the repository root:
 
